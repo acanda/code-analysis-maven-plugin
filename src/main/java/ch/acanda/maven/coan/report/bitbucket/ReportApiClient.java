@@ -1,9 +1,13 @@
 package ch.acanda.maven.coan.report.bitbucket;
 
+import org.apache.hc.core5.net.URIBuilder;
+import org.apache.maven.plugin.MojoFailureException;
+
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.ProxySelector;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -18,13 +22,33 @@ public class ReportApiClient {
     private final HttpClient client;
     private final String reportUrl;
 
-    public ReportApiClient(final Pipeline pipeline) {
+    public ReportApiClient(final Pipeline pipeline) throws MojoFailureException {
         client = createClient(pipeline);
-        reportUrl = "%s/2.0/repositories/%s/%s/commit/%s/reports/code-analysis-maven-plugin"
-            .formatted(pipeline.apiHost(), pipeline.repoOwner(), pipeline.repoSlug(), pipeline.commit());
+        reportUrl = createReportUrl(pipeline);
     }
 
-    private static HttpClient createClient(final Pipeline pipeline) {
+    private static String createReportUrl(final Pipeline pipeline) throws MojoFailureException {
+        try {
+            return new URIBuilder(pipeline.apiHost())
+                .removeQuery()
+                .appendPathSegments(
+                    "2.0",
+                    "repositories",
+                    pipeline.repoOwner(),
+                    pipeline.repoSlug(),
+                    "commit",
+                    pipeline.commit(),
+                    "reports",
+                    "code-analysis-maven-plugin"
+                )
+                .build()
+                .toASCIIString();
+        } catch (final URISyntaxException e) {
+            throw new MojoFailureException("Invalid Bitbucket API host: " + pipeline.apiHost(), e);
+        }
+    }
+
+    private static HttpClient createClient(final Pipeline pipeline) throws MojoFailureException {
         return HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_2)
             .connectTimeout(Duration.ofSeconds(30))
@@ -32,14 +56,14 @@ public class ReportApiClient {
             .build();
     }
 
-    private static ProxySelector getProxy(final String apiProxy) {
+    private static ProxySelector getProxy(final String apiProxy) throws MojoFailureException {
         if (apiProxy != null) {
             final String[] proxyParts = apiProxy.split(":");
             if (proxyParts.length == 2) {
                 final InetSocketAddress proxy = new InetSocketAddress(proxyParts[0], Integer.parseInt(proxyParts[1]));
                 return ProxySelector.of(proxy);
             } else {
-                throw new IllegalArgumentException(
+                throw new MojoFailureException(
                     "Invalid proxy specification, expected \"host:port\" but was \"" + apiProxy + "\""
                 );
             }
@@ -100,7 +124,7 @@ public class ReportApiClient {
         }
     }
 
-   private List<String> createAnnotationPayloads(final Collection<Annotation> annotations) {
+    private List<String> createAnnotationPayloads(final Collection<Annotation> annotations) {
         return annotations.stream().map(annotation ->
             """
             {
